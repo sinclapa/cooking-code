@@ -10,7 +10,7 @@ import { getCollection } from 'astro:content';
 const mockGetCollection = vi.mocked(getCollection);
 
 const stubArticle = {
-  slug: 'ccdiary/architecture-overview',
+  id: 'ccdiary/architecture-overview',
   data: {
     title: 'Architecture Overview',
     description: 'An overview of the system.',
@@ -20,7 +20,7 @@ const stubArticle = {
 };
 
 const stubPost = {
-  slug: 'getting-started-with-claude',
+  id: 'getting-started-with-claude',
   data: {
     title: 'Getting Started with Claude',
     description: 'How to get started with Claude.',
@@ -99,7 +99,7 @@ describe('GET /search-index.json', () => {
 
   it('maps multiple articles correctly', async () => {
     const second = {
-      slug: 'ccdiary/bicep-deep-dive',
+      id: 'ccdiary/bicep-deep-dive',
       data: {
         title: 'Bicep Deep Dive',
         description: 'Deep dive into Bicep.',

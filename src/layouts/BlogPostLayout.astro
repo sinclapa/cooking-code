@@ -59,7 +59,7 @@ const formattedUpdated = updatedDate?.toLocaleDateString('en-US', {
     <div class="container">
       <div class="post-body content-width">
         <slot />
-        <FeedbackWidget contentType="blog" slug={post.slug} />
+        <FeedbackWidget contentType="blog" slug={post.id} />
         <div class="post-footer">
           <a href="/blog" class="back-link">← Back to Blog</a>
         </div>

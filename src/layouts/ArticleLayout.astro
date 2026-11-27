@@ -62,14 +62,14 @@ const formattedUpdated = updatedDate?.toLocaleDateString('en-US', {
     <div class="container">
       <div class="article-body content-width">
         <slot />
-        <FeedbackWidget contentType="article" slug={article.slug} />
+        <FeedbackWidget contentType="article" slug={article.id} />
         <div class="article-footer">
           {(prevArticle || nextArticle) && (
             <nav class="series-nav" aria-label="Series navigation">
               <div class="series-nav-label">Part of the CCDiary series</div>
               <div class="series-nav-links">
                 {prevArticle ? (
-                  <a href={`/articles/${prevArticle.slug}`} class="series-nav-link series-nav-link--prev">
+                  <a href={`/articles/${prevArticle.id}`} class="series-nav-link series-nav-link--prev">
                     <span class="series-nav-direction">← Previous</span>
                     <span class="series-nav-title">{prevArticle.data.title}</span>
                   </a>
@@ -77,7 +77,7 @@ const formattedUpdated = updatedDate?.toLocaleDateString('en-US', {
                   <div />
                 )}
                 {nextArticle ? (
-                  <a href={`/articles/${nextArticle.slug}`} class="series-nav-link series-nav-link--next">
+                  <a href={`/articles/${nextArticle.id}`} class="series-nav-link series-nav-link--next">
                     <span class="series-nav-direction">Next →</span>
                     <span class="series-nav-title">{nextArticle.data.title}</span>
                   </a>

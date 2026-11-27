@@ -49,7 +49,7 @@ const recentArticles = articles.slice(0, 3);
       </div>
       <div class="card-grid">
         {recentPosts.map((post) => (
-          <a href={`/blog/${post.slug}`} class="card card--blog">
+          <a href={`/blog/${post.id}`} class="card card--blog">
             <div class="card-meta">
               <span class="card-read-time">{formatReadingTime(calculateReadingTime(post.body))}</span>
               <time class="card-date" datetime={post.data.pubDate.toISOString()}>
@@ -80,7 +80,7 @@ const recentArticles = articles.slice(0, 3);
       </div>
       <div class="card-grid">
         {recentArticles.map((article) => (
-          <a href={`/articles/${article.slug}`} class="card card--article">
+          <a href={`/articles/${article.id}`} class="card card--article">
             <div class="card-meta">
               <span class="card-read-time">{formatReadingTime(calculateReadingTime(article.body))}</span>
               <span class={`badge badge--${article.data.difficulty}`}>{article.data.difficulty}</span>

@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import { unified } from '@astrojs/markdown-remark';
 import faroUploader from '@grafana/faro-rollup-plugin';
 
 if (!process.env.PUBLIC_BUILD_VERSION) {
@@ -26,8 +27,10 @@ function remarkMermaid() {
 
 export default defineConfig({
   site: 'https://cooking-code.dev',
+  // Astro 7 defaults to JSX whitespace rules ('jsx'); keep the pre-v7 lossless behaviour
+  compressHTML: true,
   markdown: {
-    remarkPlugins: [remarkMermaid],
+    processor: unified({ remarkPlugins: [remarkMermaid] }),
   },
   vite: {
     plugins: [

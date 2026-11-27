@@ -14,7 +14,7 @@ export const GET: APIRoute = async () => {
       tags: a.data.tags,
       type: 'article',
       difficulty: a.data.difficulty,
-      url: `/articles/${a.slug}`,
+      url: `/articles/${a.id}`,
     })),
     ...posts.map((p) => ({
       title: p.data.title,
@@ -22,7 +22,7 @@ export const GET: APIRoute = async () => {
       tags: p.data.tags,
       type: 'blog',
       difficulty: null,
-      url: `/blog/${p.slug}`,
+      url: `/blog/${p.id}`,
     })),
   ];
 
