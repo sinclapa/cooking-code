@@ -1,0 +1,227 @@
+---
+// Moderation queue. Access is restricted to the `admin` role by the `/admin/*` route
+// rule in public/staticwebapp.config.json; the API re-checks the role on every call.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Comment moderation" description="Approve or delete pending comments." noindex>
+  <main class="container moderation">
+    <header class="moderation-header">
+      <h1>Comment moderation</h1>
+      <p class="moderation-user" hidden>
+        Signed in as <strong class="moderation-user-name"></strong> ·
+        <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>
+      </p>
+    </header>
+
+    <p class="moderation-status" aria-live="polite">Loading pending comments…</p>
+    <ul class="moderation-list"></ul>
+  </main>
+</BaseLayout>
+
+<script>
+  interface PendingComment {
+    partitionKey: string;
+    rowKey: string;
+    contentType: string | null;
+    slug: string | null;
+    name: string;
+    body: string;
+    createdAt: string;
+  }
+
+  const API = '/api/moderation/comments';
+  const statusEl = document.querySelector<HTMLElement>('.moderation-status')!;
+  const listEl = document.querySelector<HTMLUListElement>('.moderation-list')!;
+
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function postUrl(comment: PendingComment): string | null {
+    if (!comment.slug) return null;
+    return comment.contentType === 'blog' ? `/blog/${comment.slug}` : `/articles/${comment.slug}`;
+  }
+
+  function updateStatus() {
+    const count = listEl.children.length;
+    statusEl.textContent = count === 0 ? 'No comments awaiting moderation.' : `${count} comment${count === 1 ? '' : 's'} awaiting moderation.`;
+  }
+
+  async function moderate(comment: PendingComment, action: 'approve' | 'delete', item: HTMLLIElement) {
+    const buttons = item.querySelectorAll('button');
+    buttons.forEach((b) => (b.disabled = true));
+    try {
+      const res = await fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partitionKey: comment.partitionKey, rowKey: comment.rowKey, action }),
+      });
+      // 404 means another moderator already handled it, so drop it from the queue either way
+      if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+      item.remove();
+      updateStatus();
+    } catch {
+      buttons.forEach((b) => (b.disabled = false));
+      item.querySelector<HTMLElement>('.moderation-error')!.textContent = `Could not ${action} this comment. Please try again.`;
+    }
+  }
+
+  function renderComment(comment: PendingComment): HTMLLIElement {
+    const item = el('li', 'moderation-item');
+
+    const meta = el('p', 'moderation-meta');
+    meta.append(el('strong', undefined, comment.name), ` · ${new Date(comment.createdAt).toLocaleString()} · `);
+    const url = postUrl(comment);
+    if (url) {
+      const link = el('a', undefined, url);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      meta.append(link);
+    } else {
+      meta.append(el('code', undefined, comment.partitionKey));
+    }
+
+    const actions = el('div', 'moderation-actions');
+    const approveBtn = el('button', 'moderation-btn moderation-btn--approve', 'Approve');
+    const deleteBtn = el('button', 'moderation-btn moderation-btn--delete', 'Delete');
+    approveBtn.type = 'button';
+    deleteBtn.type = 'button';
+
+    approveBtn.addEventListener('click', () => moderate(comment, 'approve', item));
+    // Two-step delete instead of a confirm() dialog
+    deleteBtn.addEventListener('click', () => {
+      if (deleteBtn.dataset.confirm === 'true') {
+        moderate(comment, 'delete', item);
+      } else {
+        deleteBtn.dataset.confirm = 'true';
+        deleteBtn.textContent = 'Confirm delete';
+      }
+    });
+
+    actions.append(approveBtn, deleteBtn, el('span', 'moderation-error'));
+    item.append(meta, el('p', 'moderation-body', comment.body), actions);
+    return item;
+  }
+
+  async function showSignedInUser() {
+    try {
+      const res = await fetch('/.auth/me');
+      const { clientPrincipal } = (await res.json()) as { clientPrincipal: { userDetails: string } | null };
+      if (clientPrincipal) {
+        document.querySelector<HTMLElement>('.moderation-user-name')!.textContent = clientPrincipal.userDetails;
+        document.querySelector<HTMLElement>('.moderation-user')!.hidden = false;
+      }
+    } catch {
+      // Not available outside Static Web Apps (e.g. plain `astro dev`)
+    }
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(API);
+      if (res.status === 401 || res.status === 403) {
+        statusEl.textContent = 'You need the admin role to moderate comments.';
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { comments } = (await res.json()) as { comments: PendingComment[] };
+      listEl.replaceChildren(...comments.map(renderComment));
+      updateStatus();
+    } catch {
+      statusEl.textContent = 'Could not load pending comments.';
+    }
+  }
+
+  showSignedInUser();
+  load();
+</script>
+
+<style>
+  .moderation {
+    max-width: 760px;
+    padding-block: 2rem 4rem;
+  }
+
+  .moderation-header {
+    margin-bottom: 1.5rem;
+  }
+
+  .moderation-user {
+    color: var(--color-text-muted);
+    font-size: 0.9rem;
+  }
+
+  .moderation-status {
+    color: var(--color-text-muted);
+  }
+
+  .moderation-list {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: 1rem;
+  }
+
+  .moderation-item {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+  }
+
+  .moderation-meta {
+    margin: 0 0 0.5rem;
+    font-size: 0.85rem;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .moderation-body {
+    margin: 0 0 1rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .moderation-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .moderation-btn {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 6px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+
+  .moderation-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .moderation-btn--approve {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+  }
+
+  .moderation-btn--delete[data-confirm='true'] {
+    border-color: #e53e3e;
+    color: #e53e3e;
+  }
+
+  .moderation-error {
+    font-size: 0.78rem;
+    color: #e53e3e;
+  }
+</style>

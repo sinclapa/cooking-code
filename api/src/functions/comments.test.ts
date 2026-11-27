@@ -4,7 +4,8 @@ const mockListEntities = vi.fn();
 const mockCreateEntity = vi.fn();
 const mockTableClient = { listEntities: mockListEntities, createEntity: mockCreateEntity };
 
-vi.mock('@azure/data-tables', () => ({
+vi.mock('@azure/data-tables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@azure/data-tables')>()),
   TableClient: { fromConnectionString: vi.fn(() => mockTableClient) },
 }));
 
@@ -12,12 +13,21 @@ vi.mock('@azure/functions', () => ({
   app: { http: vi.fn() },
 }));
 
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, retryAfterSeconds: 0 });
+vi.mock('../rateLimit.js', () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+}));
+
 import { commentsHandler } from './comments.js';
 
-function makeRequest(method: string, options: { query?: Record<string, string>; body?: unknown } = {}) {
+function makeRequest(
+  method: string,
+  options: { query?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {}
+) {
   return {
     method,
     query: new URLSearchParams(options.query ?? {}),
+    headers: new Headers(options.headers ?? {}),
     json: () => Promise.resolve(options.body ?? {}),
   } as unknown as import('@azure/functions').HttpRequest;
 }
@@ -74,6 +84,26 @@ describe('commentsHandler - GET', () => {
     expect(body.comments[0]).toMatchObject({ id: 'newer_xyz', name: 'Bob', body: 'Very helpful' });
   });
 
+  it('reports the stored createdAt rather than the last-modified timestamp', async () => {
+    mockListEntities.mockReturnValue(
+      makeEntityIterator([
+        {
+          rowKey: 'abc',
+          name: 'Alice',
+          body: 'Great post',
+          approved: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          timestamp: '2026-03-01T00:00:00.000Z',
+        },
+      ])
+    );
+
+    const res = await commentsHandler(makeRequest('GET', { query: { contentType: 'blog', slug: 'my-post' } }), makeContext());
+
+    const body = res.jsonBody as { comments: Array<{ createdAt: string }> };
+    expect(body.comments[0].createdAt).toBe('2026-01-01T00:00:00.000Z');
+  });
+
   it('returns 200 with empty comments array when none exist', async () => {
     mockListEntities.mockReturnValue(makeEntityIterator([]));
 
@@ -123,7 +153,7 @@ describe('commentsHandler - POST', () => {
     expect(res.status).toBe(400);
   });
 
-  it('creates entity and returns 201 with the new comment', async () => {
+  it('stores the comment as pending moderation and returns 201', async () => {
     mockCreateEntity.mockResolvedValue({});
 
     const res = await commentsHandler(
@@ -132,14 +162,56 @@ describe('commentsHandler - POST', () => {
     );
 
     expect(res.status).toBe(201);
-    const comment = res.jsonBody as { id: string; name: string; body: string; createdAt: string };
+    const comment = res.jsonBody as { id: string; name: string; body: string; createdAt: string; pending: boolean };
     expect(comment.name).toBe('Alice');
     expect(comment.body).toBe('Great post!');
     expect(comment.id).toBeDefined();
     expect(comment.createdAt).toBeDefined();
+    expect(comment.pending).toBe(true);
     expect(mockCreateEntity).toHaveBeenCalledWith(
-      expect.objectContaining({ partitionKey: 'blog:my-post', name: 'Alice', body: 'Great post!', approved: true })
+      expect.objectContaining({
+        partitionKey: 'blog:my-post',
+        contentType: 'blog',
+        slug: 'my-post',
+        name: 'Alice',
+        body: 'Great post!',
+        createdAt: comment.createdAt,
+        approved: false,
+      })
     );
+  });
+
+  it('rate limits comments per client IP', async () => {
+    mockCreateEntity.mockResolvedValue({});
+
+    await commentsHandler(
+      makeRequest('POST', {
+        body: { contentType: 'blog', slug: 'my-post', name: 'Alice', body: 'Great post!' },
+        headers: { 'x-forwarded-for': '203.0.113.5:54321' },
+      }),
+      makeContext()
+    );
+
+    expect(mockCheckRateLimit).toHaveBeenCalledWith('comments', '203.0.113.5', { limit: 3, windowMs: 600_000 });
+  });
+
+  it('returns 429 with Retry-After and does not save when the rate limit is exceeded', async () => {
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSeconds: 120 });
+
+    const res = await commentsHandler(
+      makeRequest('POST', { body: { contentType: 'blog', slug: 'my-post', name: 'Alice', body: 'Great post!' } }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(429);
+    expect(res.headers).toEqual({ 'Retry-After': '120' });
+    expect(mockCreateEntity).not.toHaveBeenCalled();
+  });
+
+  it('does not count invalid requests against the rate limit', async () => {
+    await commentsHandler(makeRequest('POST', { body: { contentType: 'blog', slug: 'my-post', name: '', body: '' } }), makeContext());
+
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
   });
 
   it('sanitizes slug by replacing forbidden Table Storage characters', async () => {
@@ -168,6 +240,24 @@ describe('commentsHandler - POST', () => {
     const comment = res.jsonBody as { name: string; body: string };
     expect(comment.name).toBe('Alice');
     expect(comment.body).toBe('alert(1)Nice post');
+  });
+});
+
+describe('commentsHandler - query injection', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('escapes quotes in slug so it cannot alter the table filter', async () => {
+    mockListEntities.mockReturnValue(makeEntityIterator([]));
+
+    const res = await commentsHandler(
+      makeRequest('GET', { query: { contentType: 'blog', slug: "x' or PartitionKey ne '" } }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockListEntities).toHaveBeenCalledWith({
+      queryOptions: { filter: "PartitionKey eq 'blog:x'' or PartitionKey ne '''" },
+    });
   });
 });
 

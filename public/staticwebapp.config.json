@@ -1,4 +1,8 @@
 {
+  "routes": [
+    { "route": "/admin/*", "allowedRoles": ["admin"] },
+    { "route": "/api/moderation/*", "allowedRoles": ["admin"] }
+  ],
   "globalHeaders": {
     "Content-Security-Policy": "upgrade-insecure-requests",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
@@ -11,6 +15,10 @@
     "exclude": ["/_astro/*", "/favicon.*", "*.css", "*.js", "*.png", "*.svg"]
   },
   "responseOverrides": {
+    "401": {
+      "redirect": "/.auth/login/github?post_login_redirect_uri=.referrer",
+      "statusCode": 302
+    },
     "404": {
       "rewrite": "/404",
       "statusCode": 404

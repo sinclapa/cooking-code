@@ -9,9 +9,10 @@ interface Props {
   title: string;
   description?: string;
   image?: string;
+  noindex?: boolean;
 }
 
-const { title, description = 'Cooking Code — articles and blog posts for developers.', image } = Astro.props;
+const { title, description = 'Cooking Code — articles and blog posts for developers.', image, noindex = false } = Astro.props;
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
 ---
 
@@ -35,6 +36,7 @@ const canonicalURL = new URL(Astro.url.pathname, Astro.site);
     <title>{title} | Cooking Code</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonicalURL} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
