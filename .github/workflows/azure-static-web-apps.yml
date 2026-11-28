@@ -18,8 +18,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      id-token: write # lets sonarqube-auth-action request a GitHub OIDC token
 
     steps:
       - name: Checkout repository
@@ -62,18 +61,27 @@ jobs:
           retention-days: 1
 
       # -----------------------------------------------------------------------
-      # SonarQube analysis
-      # Runs automatically when the SONAR_TOKEN secret and SONAR_HOST_URL variable are configured.
-      # Add the following to your repository to enable this step:
-      #   Secret: SONAR_TOKEN       — token generated in your SonarCloud account
-      #   Variable: SONAR_HOST_URL  — e.g. https://sonarcloud.io
-      # And update sonar-project.properties with your project key / host URL.
+      # SonarQube Cloud analysis (secretless)
+      # sonarqube-auth-action exchanges this job's GitHub OIDC token for a
+      # 30-minute, project-scoped SonarQube Cloud token, so no SONAR_TOKEN secret
+      # is stored or can expire. Requires the org setting
+      #   Administration > Organization settings > Analysis >
+      #   "Enable secretless analysis for GitHub Actions"
+      # Fork PRs can't obtain an OIDC token, so analysis is skipped for them.
       # -----------------------------------------------------------------------
+      - name: Authenticate to SonarQube Cloud
+        id: sonar-auth
+        if: ${{ vars.SONAR_HOST_URL != '' && !github.event.pull_request.head.repo.fork }}
+        uses: SonarSource/sonarqube-auth-action@v1
+        with:
+          # Hand the token only to the scan step instead of exporting it to every later step
+          export-env: false
+
       - name: SonarQube Scan
-        if: ${{ env.SONAR_TOKEN != '' && vars.SONAR_HOST_URL != '' }}
+        if: ${{ steps.sonar-auth.outcome == 'success' }}
         uses: SonarSource/sonarqube-scan-action@v6
         env:
-          SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
