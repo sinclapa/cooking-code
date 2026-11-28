@@ -23,8 +23,18 @@ function principal(roles: string[]): string {
 
 const ADMIN = principal(['anonymous', 'authenticated', 'admin']);
 
-function makeRequest(method: string, options: { body?: unknown; principal?: string; invalidJson?: boolean } = {}) {
+interface RequestOptions {
+  body?: unknown;
+  principal?: string;
+  invalidJson?: boolean;
+  /** Defaults to application/json for POST; null sends no Content-Type header. */
+  contentType?: string | null;
+}
+
+function makeRequest(method: string, options: RequestOptions = {}) {
   const headers = new Headers(options.principal ? { 'x-ms-client-principal': options.principal } : {});
+  const contentType = options.contentType === undefined && method === 'POST' ? 'application/json' : options.contentType;
+  if (contentType) headers.set('content-type', contentType);
   return {
     method,
     headers,
@@ -163,6 +173,41 @@ describe('moderationHandler - POST', () => {
     expect(res.status).toBe(400);
     expect(mockUpdateEntity).not.toHaveBeenCalled();
     expect(mockDeleteEntity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no Content-Type', null],
+    ['text/plain (cross-site form trick)', 'text/plain'],
+    ['a urlencoded form', 'application/x-www-form-urlencoded'],
+    ['a multipart form', 'multipart/form-data; boundary=x'],
+  ])('returns 415 for %s', async (_label, contentType) => {
+    const res = await moderationHandler(
+      makeRequest('POST', {
+        principal: ADMIN,
+        contentType,
+        body: { partitionKey: 'blog:my-post', rowKey: 'r1', action: 'approve' },
+      }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(415);
+    expect(mockUpdateEntity).not.toHaveBeenCalled();
+    expect(mockDeleteEntity).not.toHaveBeenCalled();
+  });
+
+  it('accepts a JSON Content-Type with parameters and any casing', async () => {
+    mockUpdateEntity.mockResolvedValue({});
+
+    const res = await moderationHandler(
+      makeRequest('POST', {
+        principal: ADMIN,
+        contentType: 'Application/JSON; charset=UTF-8',
+        body: { partitionKey: 'blog:my-post', rowKey: 'r1', action: 'approve' },
+      }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(204);
   });
 
   it('returns 400 for a malformed JSON body', async () => {
