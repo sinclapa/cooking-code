@@ -19,6 +19,16 @@ function statusOf(err: unknown): number | undefined {
   return (err as { statusCode?: number } | null)?.statusCode;
 }
 
+/**
+ * CSRF guard. A cross-site HTML form can only send form or text/plain bodies, and a cross-site
+ * fetch with a JSON content type needs a CORS preflight that this API never approves, so requiring
+ * application/json stops another site from riding the admin's login cookie.
+ */
+function isJsonRequest(req: HttpRequest): boolean {
+  const contentType = req.headers.get('content-type') ?? '';
+  return contentType.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
 async function listPending(): Promise<PendingComment[]> {
   const client = getTableClient('comments');
   const pending: PendingComment[] = [];
@@ -52,6 +62,10 @@ export async function moderationHandler(req: HttpRequest, _context: InvocationCo
   }
 
   if (req.method === 'POST') {
+    if (!isJsonRequest(req)) {
+      return { status: 415, jsonBody: { error: 'Content-Type must be application/json' } };
+    }
+
     let raw: Record<string, unknown>;
     try {
       raw = (await req.json()) as Record<string, unknown>;
