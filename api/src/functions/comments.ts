@@ -23,80 +23,83 @@ function stripHtml(input: string): string {
   return result.trim();
 }
 
-export async function commentsHandler(req: HttpRequest, _context: InvocationContext): Promise<HttpResponseInit> {
-  if (req.method === 'GET') {
-    const contentType = req.query.get('contentType') ?? '';
-    const slug = req.query.get('slug') ?? '';
+/** Returns the validation error message for a submitted comment, or null when it's valid. */
+function validateComment(contentType: string, slug: string, name: string, body: string): string | null {
+  if (!VALID_CONTENT_TYPES.has(contentType) || !slug) return 'Invalid parameters';
+  if (!name || name.length > 60) return 'Name must be 1–60 characters';
+  if (!body || body.length > 1000) return 'Body must be 1–1000 characters';
+  return null;
+}
 
-    if (!VALID_CONTENT_TYPES.has(contentType) || !slug) {
-      return { status: 400, jsonBody: { error: 'Invalid parameters' } };
-    }
+async function getComments(req: HttpRequest): Promise<HttpResponseInit> {
+  const contentType = req.query.get('contentType') ?? '';
+  const slug = req.query.get('slug') ?? '';
 
-    const client = getTableClient('comments');
-    const comments: Array<{ id: string; name: string; body: string; createdAt: string }> = [];
-
-    for await (const entity of client.listEntities({ queryOptions: { filter: odata`PartitionKey eq ${toPartitionKey(contentType, slug)}` } })) {
-      if (!entity.approved) continue;
-      comments.push({
-        id: entity.rowKey as string,
-        name: entity.name as string,
-        body: entity.body as string,
-        // Timestamp changes when a comment is approved, so prefer the stored creation time
-        createdAt: new Date((entity.createdAt ?? entity.timestamp) as string).toISOString(),
-      });
-    }
-
-    comments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-    return { status: 200, jsonBody: { comments } };
+  if (!VALID_CONTENT_TYPES.has(contentType) || !slug) {
+    return { status: 400, jsonBody: { error: 'Invalid parameters' } };
   }
 
-  if (req.method === 'POST') {
-    const raw = (await req.json()) as Record<string, string>;
-    const { contentType, slug } = raw;
-    const name = stripHtml(raw.name ?? '');
-    const body = stripHtml(raw.body ?? '');
+  const client = getTableClient('comments');
+  const comments: Array<{ id: string; name: string; body: string; createdAt: string }> = [];
 
-    if (!VALID_CONTENT_TYPES.has(contentType) || !slug) {
-      return { status: 400, jsonBody: { error: 'Invalid parameters' } };
-    }
-
-    if (!name || name.length > 60) {
-      return { status: 400, jsonBody: { error: 'Name must be 1–60 characters' } };
-    }
-
-    if (!body || body.length > 1000) {
-      return { status: 400, jsonBody: { error: 'Body must be 1–1000 characters' } };
-    }
-
-    const rateLimit = await checkRateLimit('comments', getClientIp(req), COMMENT_RATE_LIMIT);
-    if (!rateLimit.allowed) {
-      return {
-        status: 429,
-        headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
-        jsonBody: { error: 'Too many comments. Please try again later.' },
-      };
-    }
-
-    const client = getTableClient('comments');
-    const createdAt = new Date().toISOString();
-    const rowKey = `${createdAt}_${crypto.randomUUID().slice(0, 8)}`;
-
-    // New comments stay hidden until approved on the /admin/comments moderation page
-    await client.createEntity({
-      partitionKey: toPartitionKey(contentType, slug),
-      rowKey,
-      contentType,
-      slug,
-      name,
-      body,
-      createdAt,
-      approved: false,
+  for await (const entity of client.listEntities({ queryOptions: { filter: odata`PartitionKey eq ${toPartitionKey(contentType, slug)}` } })) {
+    if (!entity.approved) continue;
+    comments.push({
+      id: entity.rowKey as string,
+      name: entity.name as string,
+      body: entity.body as string,
+      // Timestamp changes when a comment is approved, so prefer the stored creation time
+      createdAt: new Date((entity.createdAt ?? entity.timestamp) as string).toISOString(),
     });
-
-    return { status: 201, jsonBody: { id: rowKey, name, body, createdAt, pending: true } };
   }
 
+  comments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return { status: 200, jsonBody: { comments } };
+}
+
+async function postComment(req: HttpRequest): Promise<HttpResponseInit> {
+  const raw = (await req.json()) as Record<string, string>;
+  const { contentType, slug } = raw;
+  const name = stripHtml(raw.name ?? '');
+  const body = stripHtml(raw.body ?? '');
+
+  const error = validateComment(contentType, slug, name, body);
+  if (error) {
+    return { status: 400, jsonBody: { error } };
+  }
+
+  const rateLimit = await checkRateLimit('comments', getClientIp(req), COMMENT_RATE_LIMIT);
+  if (!rateLimit.allowed) {
+    return {
+      status: 429,
+      headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
+      jsonBody: { error: 'Too many comments. Please try again later.' },
+    };
+  }
+
+  const client = getTableClient('comments');
+  const createdAt = new Date().toISOString();
+  const rowKey = `${createdAt}_${crypto.randomUUID().slice(0, 8)}`;
+
+  // New comments stay hidden until approved on the /admin/comments moderation page
+  await client.createEntity({
+    partitionKey: toPartitionKey(contentType, slug),
+    rowKey,
+    contentType,
+    slug,
+    name,
+    body,
+    createdAt,
+    approved: false,
+  });
+
+  return { status: 201, jsonBody: { id: rowKey, name, body, createdAt, pending: true } };
+}
+
+export async function commentsHandler(req: HttpRequest, _context: InvocationContext): Promise<HttpResponseInit> {
+  if (req.method === 'GET') return getComments(req);
+  if (req.method === 'POST') return postComment(req);
   return { status: 405 };
 }
 

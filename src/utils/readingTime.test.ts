@@ -129,24 +129,13 @@ describe('calculateReadingTime — HTML tags are stripped', () => {
 });
 
 describe('calculateReadingTime — markdown formatting characters are stripped', () => {
-  it('strips heading hashes', () => {
-    const content = '## Heading Title';
+  it.each([
     // "#" removed → "Heading Title" → 2 words → 1 min
-    expect(calculateReadingTime(content)).toBe(1);
-  });
-
-  it('strips bold/italic asterisks and underscores', () => {
-    const content = '**bold** and _italic_ text';
-    expect(calculateReadingTime(content)).toBe(1);
-  });
-
-  it('strips blockquote and strikethrough characters', () => {
-    const content = '> quote ~strikethrough~ end';
-    expect(calculateReadingTime(content)).toBe(1);
-  });
-
-  it('strips standalone hyphen characters', () => {
-    const content = 'item - another - last';
+    ['heading hashes', '## Heading Title'],
+    ['bold/italic asterisks and underscores', '**bold** and _italic_ text'],
+    ['blockquote and strikethrough characters', '> quote ~strikethrough~ end'],
+    ['standalone hyphen characters', 'item - another - last'],
+  ])('strips %s', (_label, content) => {
     expect(calculateReadingTime(content)).toBe(1);
   });
 });
