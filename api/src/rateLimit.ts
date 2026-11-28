@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { TableClient } from '@azure/data-tables';
 import { getTableClient } from './tableClient.js';
 
 export interface RateLimit {
@@ -17,9 +18,38 @@ interface CounterEntity {
 }
 
 const MAX_ATTEMPTS = 3;
+const ALLOWED: RateLimitResult = { allowed: true, retryAfterSeconds: 0 };
 
 function statusOf(err: unknown): number | undefined {
   return (err as { statusCode?: number } | null)?.statusCode;
+}
+
+/** Reads the counter row, or returns null when this client has no counter yet. */
+async function readCounter(
+  client: TableClient,
+  partitionKey: string,
+  rowKey: string
+): Promise<(CounterEntity & { etag: string }) | null> {
+  try {
+    return await client.getEntity<CounterEntity>(partitionKey, rowKey);
+  } catch (err) {
+    if (statusOf(err) === 404) return null;
+    throw err;
+  }
+}
+
+/**
+ * Runs a conditional write. Returns false when a concurrent request won the race
+ * (signalled by `conflictStatus`) so the caller can re-read and retry.
+ */
+async function tryWrite(write: () => Promise<unknown>, conflictStatus: number): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch (err) {
+    if (statusOf(err) === conflictStatus) return false;
+    throw err;
+  }
 }
 
 /** Pseudonymous row key so raw client IPs are never written to storage. */
@@ -42,18 +72,16 @@ export async function checkRateLimit(
   const rowKey = hashClientKey(clientIp);
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    let counter: CounterEntity & { etag: string };
-    try {
-      counter = await client.getEntity<CounterEntity>(partitionKey, rowKey);
-    } catch (err) {
-      if (statusOf(err) !== 404) throw err;
-      try {
-        await client.createEntity({ partitionKey, rowKey, windowStart: now, count: 1 });
-        return { allowed: true, retryAfterSeconds: 0 };
-      } catch (createErr) {
-        if (statusOf(createErr) === 409) continue; // another request created it first; re-read
-        throw createErr;
-      }
+    const counter = await readCounter(client, partitionKey, rowKey);
+
+    if (!counter) {
+      // 409: another request created the counter first, so re-read it
+      const created = await tryWrite(
+        () => client.createEntity({ partitionKey, rowKey, windowStart: now, count: 1 }),
+        409
+      );
+      if (created) return ALLOWED;
+      continue;
     }
 
     const windowExpired = now - counter.windowStart >= windowMs;
@@ -65,13 +93,12 @@ export async function checkRateLimit(
       ? { windowStart: now, count: 1 }
       : { windowStart: counter.windowStart, count: counter.count + 1 };
 
-    try {
-      await client.updateEntity({ partitionKey, rowKey, ...next }, 'Replace', { etag: counter.etag });
-      return { allowed: true, retryAfterSeconds: 0 };
-    } catch (err) {
-      if (statusOf(err) === 412) continue; // another request updated it first; re-read
-      throw err;
-    }
+    // 412: another request updated the counter since we read it, so re-read it
+    const updated = await tryWrite(
+      () => client.updateEntity({ partitionKey, rowKey, ...next }, 'Replace', { etag: counter.etag }),
+      412
+    );
+    if (updated) return ALLOWED;
   }
 
   return { allowed: false, retryAfterSeconds: 1 };
