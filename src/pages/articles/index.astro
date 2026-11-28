@@ -24,7 +24,7 @@ const articles = (await getCollection('articles')).sort(
 
   <div class="container articles-list">
     {articles.map((article) => (
-      <a href={`/articles/${article.slug}`} class="article-row">
+      <a href={`/articles/${article.id}`} class="article-row">
         <div class="article-row-meta">
           <time datetime={article.data.pubDate.toISOString()}>
             {article.data.pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}

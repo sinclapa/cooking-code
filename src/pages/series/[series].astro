@@ -51,7 +51,7 @@ const { seriesTitle, articles } = Astro.props;
 
   <div class="container series-list">
     {articles.map((article, i) => (
-      <a href={`/articles/${article.slug}`} class="series-row">
+      <a href={`/articles/${article.id}`} class="series-row">
         <div class="series-row-order">{i + 1}</div>
         <div class="series-row-body">
           <h2 class="series-row-title">{article.data.title}</h2>

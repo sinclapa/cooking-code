@@ -4,7 +4,8 @@ const mockListEntities = vi.fn();
 const mockCreateEntity = vi.fn();
 const mockTableClient = { listEntities: mockListEntities, createEntity: mockCreateEntity };
 
-vi.mock('@azure/data-tables', () => ({
+vi.mock('@azure/data-tables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@azure/data-tables')>()),
   TableClient: { fromConnectionString: vi.fn(() => mockTableClient) },
 }));
 
@@ -12,12 +13,21 @@ vi.mock('@azure/functions', () => ({
   app: { http: vi.fn() },
 }));
 
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, retryAfterSeconds: 0 });
+vi.mock('../rateLimit.js', () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+}));
+
 import { feedbackHandler } from './feedback.js';
 
-function makeRequest(method: string, options: { query?: Record<string, string>; body?: unknown } = {}) {
+function makeRequest(
+  method: string,
+  options: { query?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {}
+) {
   return {
     method,
     query: new URLSearchParams(options.query ?? {}),
+    headers: new Headers(options.headers ?? {}),
     json: () => Promise.resolve(options.body ?? {}),
   } as unknown as import('@azure/functions').HttpRequest;
 }
@@ -123,6 +133,62 @@ describe('feedbackHandler - POST', () => {
     expect(mockCreateEntity).toHaveBeenCalledWith(
       expect.objectContaining({ partitionKey: 'article:ccdiary-bicep-deep-dive' })
     );
+  });
+});
+
+describe('feedbackHandler - rate limiting', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('rate limits votes per client IP', async () => {
+    mockCreateEntity.mockResolvedValue({});
+    mockListEntities.mockReturnValue(makeEntityIterator([]));
+
+    await feedbackHandler(
+      makeRequest('POST', {
+        body: { contentType: 'blog', slug: 'my-post', rating: 'up' },
+        headers: { 'x-forwarded-for': '203.0.113.5' },
+      }),
+      makeContext()
+    );
+
+    expect(mockCheckRateLimit).toHaveBeenCalledWith('feedback', '203.0.113.5', { limit: 20, windowMs: 3_600_000 });
+  });
+
+  it('returns 429 with Retry-After and does not save when the rate limit is exceeded', async () => {
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSeconds: 300 });
+
+    const res = await feedbackHandler(
+      makeRequest('POST', { body: { contentType: 'blog', slug: 'my-post', rating: 'up' } }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(429);
+    expect(res.headers).toEqual({ 'Retry-After': '300' });
+    expect(mockCreateEntity).not.toHaveBeenCalled();
+  });
+
+  it('does not count invalid requests against the rate limit', async () => {
+    await feedbackHandler(makeRequest('POST', { body: { contentType: 'blog', slug: 'my-post', rating: 'meh' } }), makeContext());
+
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+  });
+});
+
+describe('feedbackHandler - query injection', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('escapes quotes in slug so it cannot alter the table filter', async () => {
+    mockListEntities.mockReturnValue(makeEntityIterator([]));
+
+    const res = await feedbackHandler(
+      makeRequest('GET', { query: { contentType: 'blog', slug: "x' or PartitionKey ne '" } }),
+      makeContext()
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockListEntities).toHaveBeenCalledWith({
+      queryOptions: { filter: "PartitionKey eq 'blog:x'' or PartitionKey ne '''" },
+    });
   });
 });
 

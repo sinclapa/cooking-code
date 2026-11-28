@@ -24,7 +24,7 @@ const posts = (await getCollection('blog')).sort(
 
   <div class="container posts-list">
     {posts.map((post) => (
-      <a href={`/blog/${post.slug}`} class="post-row">
+      <a href={`/blog/${post.id}`} class="post-row">
         <div class="post-row-meta">
           <time datetime={post.data.pubDate.toISOString()}>
             {post.data.pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}

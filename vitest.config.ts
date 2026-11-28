@@ -9,7 +9,7 @@ export default defineConfig({
       exclude: [
         'src/**/*.d.ts',
         'src/env.d.ts',
-        'src/content/config.ts',
+        'src/content.config.ts',
         'src/faro.ts',
         'api/src/index.ts',
       ],

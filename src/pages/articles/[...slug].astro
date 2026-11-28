@@ -6,7 +6,7 @@ import { calculateReadingTime } from '../../utils/readingTime';
 export async function getStaticPaths() {
   const articles = await getCollection('articles');
   return articles.map((article) => ({
-    params: { slug: article.slug },
+    params: { slug: article.id },
     props: { article, allArticles: articles },
   }));
 }
@@ -25,7 +25,7 @@ if (series && seriesOrder !== undefined) {
     .filter((a) => a.data.series === series && a.data.seriesOrder !== undefined)
     .sort((a, b) => (a.data.seriesOrder ?? 0) - (b.data.seriesOrder ?? 0));
 
-  const idx = seriesArticles.findIndex((a) => a.slug === article.slug);
+  const idx = seriesArticles.findIndex((a) => a.id === article.id);
   if (idx > 0) prevArticle = seriesArticles[idx - 1];
   if (idx < seriesArticles.length - 1) nextArticle = seriesArticles[idx + 1];
 }

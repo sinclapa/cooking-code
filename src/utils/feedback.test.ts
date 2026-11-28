@@ -6,6 +6,7 @@ import {
   submitComment,
   hasVoted,
   markVoted,
+  RateLimitError,
   VOTED_KEY_PREFIX,
 } from './feedback.js';
 
@@ -116,6 +117,26 @@ describe('submitComment', () => {
     mockFetch.mockResolvedValueOnce({ ok: false, status: 400 });
 
     await expect(submitComment('blog', 'my-post', '', '')).rejects.toThrow();
+  });
+});
+
+describe('rate limiting', () => {
+  it('submitComment throws RateLimitError on 429', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 429 });
+
+    await expect(submitComment('blog', 'my-post', 'Bob', 'Hi')).rejects.toBeInstanceOf(RateLimitError);
+  });
+
+  it('submitRating throws RateLimitError on 429', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 429 });
+
+    await expect(submitRating('blog', 'my-post', 'up')).rejects.toBeInstanceOf(RateLimitError);
+  });
+
+  it('other failures are not reported as rate limiting', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 500 });
+
+    await expect(submitComment('blog', 'my-post', 'Bob', 'Hi')).rejects.not.toBeInstanceOf(RateLimitError);
   });
 });
 

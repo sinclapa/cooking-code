@@ -1,7 +1,11 @@
 import { app, type HttpRequest, type HttpResponseInit, type InvocationContext } from '@azure/functions';
+import { odata } from '@azure/data-tables';
 import { getTableClient } from '../tableClient.js';
+import { checkRateLimit } from '../rateLimit.js';
+import { getClientIp } from '../clientIp.js';
 
 const VALID_CONTENT_TYPES = new Set(['blog', 'article']);
+const COMMENT_RATE_LIMIT = { limit: 3, windowMs: 10 * 60_000 };
 
 // Azure Table Storage forbids / \ # ? in partition/row keys
 function toPartitionKey(contentType: string, slug: string): string {
@@ -31,13 +35,14 @@ export async function commentsHandler(req: HttpRequest, _context: InvocationCont
     const client = getTableClient('comments');
     const comments: Array<{ id: string; name: string; body: string; createdAt: string }> = [];
 
-    for await (const entity of client.listEntities({ queryOptions: { filter: `PartitionKey eq '${toPartitionKey(contentType, slug)}'` } })) {
+    for await (const entity of client.listEntities({ queryOptions: { filter: odata`PartitionKey eq ${toPartitionKey(contentType, slug)}` } })) {
       if (!entity.approved) continue;
       comments.push({
         id: entity.rowKey as string,
         name: entity.name as string,
         body: entity.body as string,
-        createdAt: new Date(entity.timestamp as string).toISOString(),
+        // Timestamp changes when a comment is approved, so prefer the stored creation time
+        createdAt: new Date((entity.createdAt ?? entity.timestamp) as string).toISOString(),
       });
     }
 
@@ -64,19 +69,32 @@ export async function commentsHandler(req: HttpRequest, _context: InvocationCont
       return { status: 400, jsonBody: { error: 'Body must be 1–1000 characters' } };
     }
 
-    const client = getTableClient('comments');
-    const rowKey = `${new Date().toISOString()}_${crypto.randomUUID().slice(0, 8)}`;
-    const createdAt = new Date().toISOString();
+    const rateLimit = await checkRateLimit('comments', getClientIp(req), COMMENT_RATE_LIMIT);
+    if (!rateLimit.allowed) {
+      return {
+        status: 429,
+        headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        jsonBody: { error: 'Too many comments. Please try again later.' },
+      };
+    }
 
+    const client = getTableClient('comments');
+    const createdAt = new Date().toISOString();
+    const rowKey = `${createdAt}_${crypto.randomUUID().slice(0, 8)}`;
+
+    // New comments stay hidden until approved on the /admin/comments moderation page
     await client.createEntity({
       partitionKey: toPartitionKey(contentType, slug),
       rowKey,
+      contentType,
+      slug,
       name,
       body,
-      approved: true,
+      createdAt,
+      approved: false,
     });
 
-    return { status: 201, jsonBody: { id: rowKey, name, body, createdAt } };
+    return { status: 201, jsonBody: { id: rowKey, name, body, createdAt, pending: true } };
   }
 
   return { status: 405 };

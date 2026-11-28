@@ -44,6 +44,7 @@ const { contentType, slug } = Astro.props;
         <div class="form-actions">
           <button type="submit" class="submit-btn">Post comment</button>
           <span class="submit-error" aria-live="polite"></span>
+          <span class="submit-status" aria-live="polite"></span>
         </div>
       </form>
     </div>
@@ -51,7 +52,7 @@ const { contentType, slug } = Astro.props;
 </section>
 
 <script>
-  import { loadFeedbackCounts, submitRating, loadComments, submitComment, hasVoted, markVoted } from '../utils/feedback.js';
+  import { loadFeedbackCounts, submitRating, loadComments, submitComment, hasVoted, markVoted, RateLimitError } from '../utils/feedback.js';
   import type { Comment } from '../utils/feedback.js';
 
   function formatDate(iso: string): string {
@@ -156,10 +157,12 @@ const { contentType, slug } = Astro.props;
       const nameError = form.querySelector<HTMLElement>('#comment-name + .field-error')!;
       const bodyError = form.querySelector<HTMLElement>('#comment-body + .field-error')!;
       const submitError = form.querySelector<HTMLElement>('.submit-error')!;
+      const submitStatus = form.querySelector<HTMLElement>('.submit-status')!;
 
       nameError.textContent = '';
       bodyError.textContent = '';
       submitError.textContent = '';
+      submitStatus.textContent = '';
 
       let valid = true;
       if (!name) { nameError.textContent = 'Name is required.'; valid = false; }
@@ -172,12 +175,18 @@ const { contentType, slug } = Astro.props;
       submitBtn.textContent = 'Posting…';
       try {
         const newComment = await submitComment(contentType, slug, name, body);
-        comments = [newComment, ...comments];
-        commentsList.innerHTML = comments.map(renderComment).join('');
-        commentsCountEl.textContent = `(${comments.length})`;
+        if (newComment.pending) {
+          submitStatus.textContent = "Thanks! Your comment will appear once it's been approved.";
+        } else {
+          comments = [newComment, ...comments];
+          commentsList.innerHTML = comments.map(renderComment).join('');
+          commentsCountEl.textContent = `(${comments.length})`;
+        }
         form.reset();
-      } catch {
-        submitError.textContent = 'Could not post comment. Please try again.';
+      } catch (err) {
+        submitError.textContent = err instanceof RateLimitError
+          ? "You're posting too quickly. Please wait a few minutes and try again."
+          : 'Could not post comment. Please try again.';
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Post comment';
@@ -384,6 +393,12 @@ const { contentType, slug } = Astro.props;
     font-size: 0.78rem;
     color: #e53e3e;
     min-height: 1em;
+  }
+
+  .submit-status {
+    font-size: 0.85rem;
+    color: var(--color-text-muted);
+    font-style: italic;
   }
 
   .form-actions {
